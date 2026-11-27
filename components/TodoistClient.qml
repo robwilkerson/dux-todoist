@@ -224,6 +224,7 @@ Item {
         const timer = timeoutTimer.createObject(client, {
             interval: requestTimeoutMs
         });
+        const started = Date.now();
         // Aborting fires DONE too, so whichever comes first settles it.
         let settled = false;
         const settle = (status, text) => {
@@ -231,6 +232,10 @@ Item {
                 return;
             settled = true;
             timer.destroy();
+            // The popout's notice says only that something failed; the journal
+            // says which request, how, and after how long.
+            if (status < 200 || status >= 300)
+                console.warn("todoist: " + method + " " + url.split("?")[0].replace(apiBase, "") + " failed: " + failureText(status) + " after " + (Date.now() - started) + "ms");
             if (gen === undefined || gen === client.generation)
                 client.offline = status === 0 || status === timedOut;
             onDone(status, text);
