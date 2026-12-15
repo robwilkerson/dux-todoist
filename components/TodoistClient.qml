@@ -205,33 +205,53 @@ Item {
     }
 
     // Past this, a request is abandoned rather than left spinning; the next
-    // open or Refresh tries again. Qt applies no timeout of its own.
+    // open or Refresh tries again.
     readonly property int requestTimeoutMs: 5000
 
-    // Status passed to onDone when a request times out.
+    // Statuses passed to onDone when a request times out, or when curl
+    // couldn't be launched at all.
     readonly property int timedOut: -1
+    readonly property int noCurl: -2
 
+    // Each request runs its own curl, so no connection outlives it. Qt's
+    // XMLHttpRequest pools one HTTP/2 connection, and once that goes dead
+    // (logout, suspend, VPN toggle) every request hangs on it until TCP
+    // gives up, which takes minutes (#36).
     Component {
-        id: timeoutTimer
-        Timer {}
+        id: curlProcess
+        Process {
+            // A missing binary emits neither `started` nor `exited`, only
+            // `runningChanged` to false, as in SecretTool.
+            property bool launched: false
+            readonly property alias output: out.text
+            stdinEnabled: true
+            stdout: StdioCollector {
+                id: out
+            }
+        }
+    }
+
+    // A value as a quoted curl config string.
+    function curlQuote(value) {
+        return '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r") + '"';
     }
 
     // A fetch passes its generation, so a stale one can't flip `offline` after
     // a newer refresh got through. Other requests always report it. `body`,
     // when given, is sent as JSON.
     function request(method, url, onDone, gen, body) {
-        const xhr = new XMLHttpRequest();
-        const timer = timeoutTimer.createObject(client, {
-            interval: requestTimeoutMs
+        // Config goes through stdin, so the token stays out of the process list.
+        const config = ["url = " + curlQuote(url), "request = " + curlQuote(method), "header = " + curlQuote("Authorization: Bearer " + token)];
+        if (body !== undefined)
+            config.push("header = " + curlQuote("Content-Type: application/json"), "data-raw = " + curlQuote(JSON.stringify(body)));
+
+        // The status code follows the body on its own last line.
+        const proc = curlProcess.createObject(client, {
+            command: ["curl", "--silent", "--max-time", String(requestTimeoutMs / 1000), "--write-out", "\n%{http_code}", "--config", "-"]
         });
         const started = Date.now();
-        // Aborting fires DONE too, so whichever comes first settles it.
-        let settled = false;
         const settle = (status, text) => {
-            if (settled)
-                return;
-            settled = true;
-            timer.destroy();
+            proc.destroy();
             // The popout's notice says only that something failed; the journal
             // says which request, how, and after how long.
             if (status < 200 || status >= 300)
@@ -240,28 +260,32 @@ Item {
                 client.offline = status === 0 || status === timedOut;
             onDone(status, text);
         };
-        timer.triggered.connect(() => {
-            settle(timedOut, "");
-            xhr.abort();
+        proc.started.connect(() => {
+            proc.launched = true;
+            proc.write(config.join("\n") + "\n");
+            proc.stdinEnabled = false;
         });
-        xhr.onreadystatechange = () => {
-            if (xhr.readyState === XMLHttpRequest.DONE)
-                settle(xhr.status, xhr.responseText);
-        };
-        xhr.open(method, url);
-        xhr.setRequestHeader("Authorization", "Bearer " + token);
-        if (body === undefined) {
-            xhr.send();
-        } else {
-            xhr.setRequestHeader("Content-Type", "application/json");
-            xhr.send(JSON.stringify(body));
-        }
-        timer.start();
+        proc.exited.connect(exitCode => {
+            if (exitCode !== 0) {
+                // 28 is curl's own timeout; anything else never got a response.
+                settle(exitCode === 28 ? timedOut : 0, "");
+                return;
+            }
+            const cut = proc.output.lastIndexOf("\n");
+            settle(parseInt(proc.output.slice(cut + 1)) || 0, proc.output.slice(0, cut));
+        });
+        proc.runningChanged.connect(() => {
+            if (!proc.running && !proc.launched)
+                settle(noCurl, "");
+        });
+        proc.running = true;
     }
 
     function failureText(status) {
         if (status === timedOut)
             return "Timed out";
+        if (status === noCurl)
+            return "Couldn't run curl";
         return status === 0 ? "Network error" : "HTTP " + status;
     }
 
