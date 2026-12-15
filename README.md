@@ -17,6 +17,7 @@ Editing tasks stays in Todoist's own app, one click away from the popout.
   gnome-keyring, KDE Wallet, or KeePassXC all work. Your API token is stored
   there. On Fedora, `secret-tool` comes from `libsecret`; on Debian and Ubuntu,
   from `libsecret-tools`.
+- **`curl`**: every request to Todoist runs through it.
 - **The Todoist app** (optional): the
   [Flathub build](https://flathub.org/apps/com.todoist.Todoist) (x86_64 only)
   or any install with a desktop entry. The popout hands editing off to it

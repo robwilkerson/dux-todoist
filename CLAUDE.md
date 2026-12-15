@@ -42,6 +42,10 @@ The `qs.*` imports (`qs.Common`, `qs.Services`, `qs.DCommon.Widgets`,
 - **Days ahead is a setting** (`daysAhead`, 1 = today), expressed as the filter
   query `due before: +N days`, not date math in QML. Verified: `+1` returns
   overdue plus today. Task endpoints return only open tasks.
+- **Requests run one `curl` process each, never `XMLHttpRequest`.** Qt pools
+  a single HTTP/2 connection that goes dead after a logout, suspend, or VPN
+  toggle, and `Connection: close` can't prevent it (#36). The token goes to
+  curl on stdin as config, never in argv.
 - **Find and launch Todoist through its desktop entry**
   (`DesktopEntries.heuristicLookup("com.todoist.Todoist")`), never a `todoist`
   binary: the Flatpak puts none on `PATH`. The app is single-instance, so a
