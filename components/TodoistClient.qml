@@ -245,9 +245,11 @@ Item {
         if (body !== undefined)
             config.push("header = " + curlQuote("Content-Type: application/json"), "data-raw = " + curlQuote(JSON.stringify(body)));
 
-        // The status code follows the body on its own last line.
+        // The status code follows the body on its own last line. `-q`, which
+        // only works first, skips ~/.curlrc, whose options could move or
+        // reshape that output.
         const proc = curlProcess.createObject(client, {
-            command: ["curl", "--silent", "--max-time", String(requestTimeoutMs / 1000), "--write-out", "\n%{http_code}", "--config", "-"]
+            command: ["curl", "-q", "--silent", "--max-time", String(requestTimeoutMs / 1000), "--write-out", "\n%{http_code}", "--config", "-"]
         });
         const started = Date.now();
         const settle = (status, text) => {
